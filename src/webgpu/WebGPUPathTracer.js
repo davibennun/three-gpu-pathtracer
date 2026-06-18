@@ -40,13 +40,27 @@ export class WebGPUPathTracer {
 
 	}
 
+	get denoiseAovsEnabled() {
+
+		return this._pathTracer.denoiseAovsEnabled;
+
+	}
+
+	set denoiseAovsEnabled( value ) {
+
+		this.setDenoiseAovsEnabled( value );
+
+	}
+
 	useMegakernel( value ) {
 
+		const denoiseAovsEnabled = this.denoiseAovsEnabled;
 		this._pathTracer.dispose();
 		this._pathTracer = value ? new MegaKernelPathTracer( this._renderer ) : new WaveFrontPathTracer( this._renderer );
 		this._pathTracer.setBVHData( this._bvhData );
 		this._pathTracer.setTextures( this.textureArray.texture );
 		this._pathTracer.setMaterial( this.material );
+		this._pathTracer.setDenoiseAovsEnabled( denoiseAovsEnabled );
 		this.setCamera( this.camera );
 		this.updateEnvironment();
 
@@ -234,6 +248,120 @@ export class WebGPUPathTracer {
 		this._pathTracer.reset();
 		this._resetTime = 0;
 		this._fadeState = 0;
+
+	}
+
+	setDenoiseAovsEnabled( enabled ) {
+
+		this._pathTracer.setDenoiseAovsEnabled( enabled );
+
+	}
+
+	getDenoiseInputs() {
+
+		const pathTracer = this._pathTracer;
+		if ( ! pathTracer.denoiseAovsEnabled ) {
+
+			return null;
+
+		}
+
+		const backend = this._renderer.backend;
+		if ( ! backend || typeof backend.get !== 'function' ) {
+
+			return null;
+
+		}
+
+		const color = backend.get( pathTracer.outputTarget )?.texture;
+		const albedo = backend.get( pathTracer.albedoTarget )?.texture;
+		const normal = backend.get( pathTracer.normalTarget )?.texture;
+		const { width, height } = pathTracer.outputTarget;
+
+		if ( ! color || ! albedo || ! normal || width <= 1 || height <= 1 ) {
+
+			return null;
+
+		}
+
+		return {
+			color,
+			albedo,
+			normal,
+			width,
+			height,
+			samples: this.samples,
+		};
+
+	}
+
+	async readDenoiseInputData() {
+
+		const inputs = this.getDenoiseInputs();
+		if ( ! inputs ) {
+
+			return null;
+
+		}
+
+		const pathTracer = this._pathTracer;
+		const { width, height } = pathTracer.outputTarget;
+		const color = await this._readFloatStorageTexture( pathTracer.outputTarget );
+		const albedo = await this._readFloatStorageTexture( pathTracer.albedoTarget );
+		const normal = await this._readFloatStorageTexture( pathTracer.normalTarget );
+
+		return {
+			color,
+			albedo,
+			normal,
+			width,
+			height,
+			samples: this.samples,
+		};
+
+	}
+
+	async _readFloatStorageTexture( texture ) {
+
+		const { width, height } = texture;
+		const targetStub = { textures: [ texture ] };
+		const data = await this._renderer.readRenderTargetPixelsAsync( targetStub, 0, 0, width, height );
+		return compactFloatRgbaRows( data, width, height );
+
+	}
+
+	renderOutput() {
+
+		const renderer = this._renderer;
+		const blitQuad = this._blitQuad;
+		const pathTracer = this._pathTracer;
+
+		if ( ! this._renderer._initialized ) {
+
+			return;
+
+		}
+
+		const originalToneMapping = renderer.toneMapping;
+		const originalExposure = renderer.toneMappingExposure;
+		const originalTarget = renderer.getRenderTarget();
+		const originalAutoClear = renderer.autoClear;
+		renderer.toneMapping = NoToneMapping;
+		renderer.toneMappingExposure = 1.0;
+
+		renderer.autoClear = true;
+		blitQuad.material.transition = 1.0;
+		blitQuad.material.opacity = 1.0;
+		blitQuad.material.fromTexture = pathTracer.outputTarget;
+		blitQuad.material.texture = pathTracer.outputTarget;
+		blitQuad.material.toneMapping = originalToneMapping;
+		blitQuad.material.toneMappingExposure = originalExposure;
+		blitQuad.render( renderer );
+
+		renderer.autoClear = originalAutoClear;
+		renderer.toneMapping = originalToneMapping;
+		renderer.toneMappingExposure = originalExposure;
+		renderer.setRenderTarget( originalTarget );
 
 	}
 
@@ -454,5 +582,30 @@ function convertToTexture( renderer, value, colorTexture ) {
 	}
 
 	return value;
+
+}
+
+function compactFloatRgbaRows( data, width, height ) {
+
+	const source = data instanceof Float32Array ? data : new Float32Array( data.buffer, data.byteOffset, Math.floor( data.byteLength / 4 ) );
+	const texelsPerRow = Math.ceil( width / 16 ) * 16;
+	const expectedTexels = width * height;
+
+	if ( texelsPerRow === width ) {
+
+		return source.slice( 0, expectedTexels * 4 );
+
+	}
+
+	const result = new Float32Array( expectedTexels * 4 );
+	for ( let y = 0; y < height; y ++ ) {
+
+		const sourceStart = y * texelsPerRow * 4;
+		const targetStart = y * width * 4;
+		result.set( source.subarray( sourceStart, sourceStart + width * 4 ), targetStart );
+
+	}
+
+	return result;
 
 }

@@ -100,6 +100,8 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 			tiles,
 			outputTarget,
 			sampleCountTarget,
+			albedoTarget,
+			normalTarget,
 			lowResMode,
 		} = this;
 
@@ -108,8 +110,11 @@ export class MegaKernelPathTracer extends PathTracerBackend {
 		// init parameters
 		kernel.outputTarget = outputTarget;
 		kernel.sampleCountTarget = sampleCountTarget;
+		kernel.albedoTarget = albedoTarget;
+		kernel.normalTarget = normalTarget;
 
 		kernel.bounces = bounces;
+		kernel.denoiseAovsEnabled = this.denoiseAovsEnabled ? 1 : 0;
 		kernel.inverseProjectionMatrix.copy( camera.projectionMatrixInverse );
 		kernel.cameraToModelMatrix.copy( camera.matrixWorld );
 

@@ -20,11 +20,14 @@ export class PathTracerMegaKernel extends ComputeKernel {
 			prevOutputTarget: textureStore( new StorageTexture( 1, 1 ) ).toReadOnly(),
 			outputTarget: textureStore( new StorageTexture( 1, 1 ) ).toWriteOnly(),
 			sampleCountTarget: textureStore( new StorageTexture( 1, 1 ) ).toReadWrite(),
+			albedoTarget: textureStore( new StorageTexture( 1, 1 ) ).toWriteOnly(),
+			normalTarget: textureStore( new StorageTexture( 1, 1 ) ).toWriteOnly(),
 
 			offset: uniform( new Vector2() ),
 			tileSize: uniform( new Vector2() ),
 			seed: uniform( 0 ),
 			bounces: uniform( 5 ),
+			denoiseAovsEnabled: uniform( 0 ),
 
 			// transforms
 			inverseProjectionMatrix: uniform( new Matrix4() ),
@@ -70,6 +73,7 @@ export class PathTracerMegaKernel extends ComputeKernel {
 				cameraToModelMatrix: mat4x4f,
 				seed: u32,
 				bounces: u32,
+				denoiseAovsEnabled: u32,
 
 				// environment
 				envMap: texture_2d<f32>,
@@ -151,6 +155,14 @@ export class PathTracerMegaKernel extends ComputeKernel {
 
 						let surface = ${ getSurfaceRecordFunc }( material, vertexData, hitResult.side, hitResult.normal, textures, textureSampler );
 
+						if ( bounce == 0u && denoiseAovsEnabled != 0u ) {
+
+							let encodedNormal = clamp( normalize( surface.normal ) * 0.5 + vec3f( 0.5 ), vec3f( 0.0 ), vec3f( 1.0 ) );
+							textureStore( ${ params.albedoTarget }, indexUV, vec4f( clamp( surface.color, vec3f( 0.0 ), vec3f( 1.0 ) ), 1.0 ) );
+							textureStore( ${ params.normalTarget }, indexUV, vec4f( encodedNormal, 1.0 ) );
+
+						}
+
 						resultColor += vec4f( throughputColor * surface.emission, 0.0 );
 
 						let scatterRec = ${ bsdfSampleFn }( - ray.direction, surface );
@@ -171,6 +183,13 @@ export class PathTracerMegaKernel extends ComputeKernel {
 						ray.direction = scatterRec.direction;
 
 					} else {
+
+						if ( bounce == 0u && denoiseAovsEnabled != 0u ) {
+
+							textureStore( ${ params.albedoTarget }, indexUV, vec4f( 0.0, 0.0, 0.0, 1.0 ) );
+							textureStore( ${ params.normalTarget }, indexUV, vec4f( 0.5, 0.5, 1.0, 1.0 ) );
+
+						}
 
 						let rng = ${ rand2 }( ${ RNG_INDEX_ENVIRONMENT_SAMPLE } );
 						if ( bounce > 0u ) {

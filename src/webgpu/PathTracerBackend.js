@@ -11,6 +11,7 @@ export class PathTracerBackend {
 		this.samples = 0;
 		this.bounces = 7;
 		this.lowResMode = false;
+		this.denoiseAovsEnabled = false;
 
 		this._renderTask = null;
 
@@ -34,8 +35,23 @@ export class PathTracerBackend {
 		this.sampleCountTarget.name = 'Sample Count';
 		this.sampleCountTarget.generateMipmaps = false;
 
+		this.albedoTarget = this._createFloatStorageTexture( 'Denoise Albedo' );
+		this.normalTarget = this._createFloatStorageTexture( 'Denoise Normal' );
+
 		this.sampleCountClearKernel = new ZeroOutKernel().setWorkgroupSize( 8, 8, 1 );
 		this.outputTargetClearKernel = new ZeroOutKernel().setWorkgroupSize( 8, 8, 1 );
+
+	}
+
+	_createFloatStorageTexture( name ) {
+
+		const texture = new StorageTexture( 1, 1 );
+		texture.format = RGBAFormat;
+		texture.type = FloatType;
+		texture.colorSpace = ColorManagement.workingColorSpace;
+		texture.name = name;
+		texture.generateMipmaps = false;
+		return texture;
 
 	}
 
@@ -86,17 +102,45 @@ export class PathTracerBackend {
 		this.outputTarget.dispose();
 		this.prevOutputTarget.dispose();
 		this.sampleCountTarget.dispose();
+		this.albedoTarget.dispose();
+		this.normalTarget.dispose();
 
 		this.outputTarget = this.outputTarget.clone();
 		this.prevOutputTarget = this.outputTarget.clone();
 		this.sampleCountTarget = this.sampleCountTarget.clone();
+		this.albedoTarget = this.albedoTarget.clone();
+		this.normalTarget = this.normalTarget.clone();
 
 		this.outputTarget.setSize( w, h );
 		this.prevOutputTarget.setSize( w, h );
 		this.sampleCountTarget.setSize( w, h );
+		if ( this.denoiseAovsEnabled ) {
+
+			this.albedoTarget.setSize( w, h );
+			this.normalTarget.setSize( w, h );
+
+		}
 
 		this.reset();
 		return true;
+
+	}
+
+	setDenoiseAovsEnabled( enabled ) {
+
+		enabled = Boolean( enabled );
+		if ( this.denoiseAovsEnabled === enabled ) {
+
+			return;
+
+		}
+
+		this.denoiseAovsEnabled = enabled;
+
+		const { width, height } = this.outputTarget;
+		this.albedoTarget.setSize( enabled ? width : 1, enabled ? height : 1 );
+		this.normalTarget.setSize( enabled ? width : 1, enabled ? height : 1 );
+		this.reset();
 
 	}
 
@@ -143,6 +187,8 @@ export class PathTracerBackend {
 			outputTarget,
 			prevOutputTarget,
 			sampleCountTarget,
+			albedoTarget,
+			normalTarget,
 		} = this;
 
 		if ( ! renderer.initialized ) {
@@ -163,6 +209,16 @@ export class PathTracerBackend {
 		sampleCountClearKernel.target = sampleCountTarget;
 		renderer.compute( sampleCountClearKernel.kernel, dispatchSize );
 
+		if ( this.denoiseAovsEnabled ) {
+
+			outputTargetClearKernel.target = albedoTarget;
+			renderer.compute( outputTargetClearKernel.kernel, dispatchSize );
+
+			outputTargetClearKernel.target = normalTarget;
+			renderer.compute( outputTargetClearKernel.kernel, dispatchSize );
+
+		}
+
 		this.samples = 0;
 		this._renderTask = null;
 
@@ -173,6 +229,8 @@ export class PathTracerBackend {
 		this.outputTarget.dispose();
 		this.prevOutputTarget.dispose();
 		this.sampleCountTarget.dispose();
+		this.albedoTarget.dispose();
+		this.normalTarget.dispose();
 
 		this._renderTask = null;
 
